@@ -1107,6 +1107,9 @@ void ClientDLL::RegisterCVarsAndCommands()
 	if ((ORIG_CHudHealth__DrawDamage || ORIG_CHudHealth__DrawDamage_Linux) && ORIG_ScaleColors) {
 		REG(bxt_hud_game_alpha_damage);
 	}
+
+	REG(bxt_imgui_enable);
+
 	#undef REG
 }
 
@@ -1585,7 +1588,7 @@ HOOK_DEF_0(ClientDLL, void, __cdecl, HUD_Init)
 {
 	ORIG_HUD_Init();
 
-	auto& hw = HwDLL::GetInstance();
+	auto& hw = HwDLL::GetInstance();	
 
 	if (!hw.ORIG_Cvar_FindVar("cl_righthand"))
 	{

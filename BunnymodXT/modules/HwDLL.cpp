@@ -25,6 +25,11 @@
 #include "../splits.hpp"
 #include "../helper_functions.hpp"
 
+#include <vector>
+
+extern int lastMouseX, lastMouseY;
+extern std::vector<std::pair<int, bool>>keyDownUp;
+
 using namespace std::literals;
 
 // Callbacks for bxt-rs.
@@ -2784,6 +2789,45 @@ struct HwDLL::Cmd_BXT_TAS_Split
 		frame = HLTAS::Frame();
 		frame.SetAlgorithmParameters(hw.StrafeState.Parameters);
 		hw.splitResult.InsertFrame(hw.splitResult.GetFrames().size(), frame);
+	}
+};
+
+struct HwDLL::Cmd_BXT_EXT_Save
+{
+	NO_USAGE();
+
+	static void handler(const char *name)
+	{
+		std::ostringstream os;
+		os << "save " << name << ";" << "bxt_ext_timer_push " << name << "\n";
+		HwDLL::GetInstance().ORIG_Cbuf_InsertText(os.str().c_str());
+		HwDLL::GetInstance().ORIG_Cbuf_Execute();
+	}
+};
+
+struct HwDLL::Cmd_BXT_EXT_Load
+{
+	NO_USAGE();
+
+	static void handler(const char *name)
+	{
+		std::ostringstream os;
+		os << "load " << name << ";" << "bxt_ext_timer_pop " << name << "\n";
+		HwDLL::GetInstance().ORIG_Cbuf_InsertText(os.str().c_str());
+		HwDLL::GetInstance().ORIG_Cbuf_Execute();
+	}
+};
+
+struct HwDLL::Cmd_BXT_EXT_FOG_Reset
+{
+	NO_USAGE();
+
+	static void handler()
+	{
+		for(int i = 0;i < 4;i++)
+			ServerDLL::GetInstance().FOGs[i] = 0;
+		
+		ServerDLL::GetInstance().totalBunnyJumps = 0;
 	}
 };
 
@@ -5983,10 +6027,17 @@ void HwDLL::RegisterCVarsAndCommandsIfNeeded()
 	wrapper::Add<Cmd_BXT_Splits_Place_Down, Handler<>, Handler<const char*>>("+bxt_splits_place");
 	wrapper::Add<Cmd_BXT_Splits_Place_Up, Handler<>, Handler<const char*>>("-bxt_splits_place");
 	wrapper::Add<Cmd_BXT_Enable_Big_Map, Handler<>>("bxt_enable_big_map");
+
+	wrapper::Add<Cmd_BXT_EXT_Save, Handler<const char*>>("bxt_ext_save");
+	wrapper::Add<Cmd_BXT_EXT_Load, Handler<const char*>>("bxt_ext_load");
+
+	wrapper::Add<Cmd_BXT_EXT_FOG_Reset, Handler<>>("bxt_ext_fog_reset");
 }
 
 void HwDLL::InsertCommands()
 {
+	ClientDLL::GetInstance().pEngfuncs->GetMousePosition(&lastMouseX, &lastMouseY);
+
 	bool runningFramesBackup = runningFrames;
 
 	if (runningFrames && resetState == ResetState::NORMAL) {
@@ -6473,7 +6524,7 @@ void HwDLL::InsertCommands()
 					else
 						libTASExportFile << "...";
 
-					// Controller inputs.
+					// Controller w.
 					//
 					// Assumes the following settings:
 					//
@@ -7867,6 +7918,8 @@ HOOK_DEF_2(HwDLL, void, __cdecl, Key_Event, int, key, int, down)
 		demo_ret_bool = true;
 	}
 
+	keyDownUp.push_back(std::make_pair(key, down));
+
 	insideKeyEvent = true;
 	ORIG_Key_Event(key, down);
 	insideKeyEvent = false;
@@ -7974,6 +8027,7 @@ HOOK_DEF_0(HwDLL, void, __cdecl, R_Clear)
 		}
 		glClear(GL_COLOR_BUFFER_BIT);
 	}
+	
 	ORIG_R_Clear();
 }
 
@@ -8441,3 +8495,5 @@ HOOK_DEF_1(HwDLL, void, __cdecl, LoadThisDll, const char*, szDllFilename)
 
 	ORIG_LoadThisDll(szDllFilename);
 }
+
+

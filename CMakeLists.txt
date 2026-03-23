@@ -129,6 +129,8 @@ include_directories ("." taslogger)
 include_directories (SYSTEM ${RapidJSON_INCLUDE_DIR})
 include_directories (SYSTEM cereal/include)
 
+include_directories (imgui)
+
 set (LIBRARY_OUTPUT_DIRECTORY ".")
 set (WINDOWS_FILES
 	SPTLib/Windows/DetoursUtils.cpp
@@ -166,6 +168,7 @@ set (HEADER_FILES
 	BunnymodXT/cvars.hpp
 	BunnymodXT/discord_integration.hpp
 	BunnymodXT/hud_custom.hpp
+	BunnymodXT/hud_custom_draw.hpp
 	BunnymodXT/interprocess.hpp
 	BunnymodXT/modules.hpp
 	BunnymodXT/patterns.hpp
@@ -181,6 +184,7 @@ set (HEADER_FILES
 	BunnymodXT/simulation_ipc.hpp
 	BunnymodXT/splits.hpp
 	BunnymodXT/helper_functions.hpp
+	BunnymodXT/globals.h
 	BunnymodXT/git_revision.hpp)
 
 set (SOURCE_FILES
@@ -199,6 +203,7 @@ set (SOURCE_FILES
 	BunnymodXT/cvars.cpp
 	BunnymodXT/discord_integration.cpp
 	BunnymodXT/hud_custom.cpp
+	BunnymodXT/hud_custom_draw.cpp
 	BunnymodXT/triangle_drawing.cpp
 	BunnymodXT/triangle_utils.cpp
 	BunnymodXT/opengl_utils.cpp
@@ -208,6 +213,14 @@ set (SOURCE_FILES
 	BunnymodXT/simulation_ipc.cpp
 	BunnymodXT/splits.cpp
 	BunnymodXT/helper_functions.cpp
+	BunnymodXT/globals.cpp
+	imgui/imgui.cpp
+	imgui/imgui_draw.cpp
+	imgui/imgui_tables.cpp
+	imgui/imgui_widgets.cpp
+	BunnymodXT/imgui_backend_bxt.cpp
+	BunnymodXT/custui_perf_dialog.cpp
+	BunnymodXT/custui_cvar_diag.cpp
 	${CMAKE_CURRENT_BINARY_DIR}/BunnymodXT/git_revision.cpp)
 
 if (MSVC)

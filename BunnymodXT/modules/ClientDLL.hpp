@@ -51,6 +51,7 @@ class ClientDLL : public IHookableNameFilter
 	HOOK_DECL(void, __cdecl, V_PunchAxis, int axis, float punch)
 	HOOK_DECL(void, __cdecl, HUD_Shutdown)
 
+
 public:
 	static ClientDLL& GetInstance()
 	{
@@ -114,7 +115,6 @@ public:
 	void ConvertToLowerCase(const char *str);
 
 	void SetupTraceVectors(float start[3], float end[3]);
-
 private:
 	ClientDLL() : IHookableNameFilter({ L"client.dll", L"client.so" }) {};
 	ClientDLL(const ClientDLL&);

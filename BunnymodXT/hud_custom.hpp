@@ -2,8 +2,23 @@
 
 #include "interprocess.hpp"
 
+#include <vector>
+#include <string>
+
+#include "imgui/imgui.h"
+
 namespace CustomHud
 {
+	namespace Ext {
+		extern bool bEnableCopeTimer;
+		extern int perfBarWidth;
+		extern int perfBarCount;
+		extern int ignoreFogAfterCount;
+
+		extern bool bDisplayLastFOG, bDisplayPercentage, bDisplayFraction, bDisplayJumpStats;
+
+		extern float perfBarCols[4][4];
+	}
 	typedef struct
 	{
 		float origin[3];
@@ -24,6 +39,10 @@ namespace CustomHud
 	void UpdatePlayerInfoInaccurate(float vel[3], float org[3]);
 
 	void TimePassed(double time);
+	void _CopeTimePassed(double time);
+	void _CopeTimePush(std::string name);
+	void _CopeTimePop(std::string name);
+
 	void SetTime(int hours, int minutes, int seconds, double remainder);
 	void ResetTime();
 	void SetCountingTime(bool counting);

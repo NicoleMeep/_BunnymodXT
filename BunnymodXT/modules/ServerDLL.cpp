@@ -1798,8 +1798,17 @@ HOOK_DEF_0(ServerDLL, void, __cdecl, PM_Jump)
 
 	ORIG_PM_Jump();
 
-	if ((orig_onground != -1) && (*onground == -1))
+	if ((orig_onground != -1) && (*onground == -1)) {
 		cantJumpNextTime[playerIndex] = true;
+		lastGroundFrames = groundFrames;
+		if (groundFrames < CustomHud::Ext::ignoreFogAfterCount) { // Ignore > 10 (probably wasn't bunny jumping)
+			totalBunnyJumps++;
+
+			if (groundFrames < 5)
+				FOGs[groundFrames-1]++;
+		}
+		groundFrames = 0;
+	}
 
 	if (CVars::bxt_autojump.GetBool())
 		*oldbuttons = orig_oldbuttons;
@@ -2854,6 +2863,14 @@ HOOK_DEF_1(ServerDLL, void, __cdecl, CGraph__InitGraph_Linux, void*, thisptr)
 HOOK_DEF_2(ServerDLL, void, __cdecl, PM_Move, struct playermove_s*, ppmove, int, server)
 {
 	auto pmove = reinterpret_cast<uintptr_t>(ppmove);
+
+	int* onground = reinterpret_cast<int*>(pmove + offOnground);
+	if (*onground != -1) {
+		groundFrames++;
+	}
+
+	groundVal = *onground;
+
 	auto origin = reinterpret_cast<float *>(pmove + offOrigin);
 	auto flags = reinterpret_cast<int *>(pmove + offFlags);
 	usercmd_t *cmd = reinterpret_cast<usercmd_t*>(pmove + offCmd);
@@ -3049,6 +3066,7 @@ HOOK_DEF_3(ServerDLL, void, __fastcall, CTriggerSave__SaveTouch, void*, thisptr,
 {
 	if (CVars::bxt_disable_autosave.GetBool())
 		return;
+	CustomHud::_CopeTimePush("autosave");
 
 	return ORIG_CTriggerSave__SaveTouch(thisptr, edx, pOther);
 }

@@ -10,26 +10,76 @@
 #include "helper_functions.hpp"
 #include "splits.hpp"
 
+#include "imgui/imgui.h"
+#include "imgui_backend_bxt.hpp"
+
+#include <memory>
+
 #include <GL/gl.h>
 
 #include "modules/HwDLL.hpp"
 
+#include "hud_custom_draw.hpp"
+
+#include "triangle_utils.hpp"
+
+#include "globals.h"
+
+#include "custui_cvar_diag.hpp"
+#include "custui_perf_dialog.hpp"
+
+// nd: TODO: This is stupid
+extern int lastMouseX, lastMouseY;
+extern std::vector<std::pair<int, bool>>keyDownUp;
+
 namespace CustomHud
 {
+
+	static CVarDialog _CVarDialog;
+	static PerfDialog _PerfDialog;
+
+	int Ext::perfBarWidth = 25;
+	int Ext::perfBarCount = 2;
+	int Ext::ignoreFogAfterCount = 10;
+	bool Ext::bDisplayJumpStats = true,
+		 Ext::bDisplayLastFOG = true,
+		 Ext::bDisplayPercentage = true,
+		 Ext::bDisplayFraction = true;
+
+
+	float Ext::perfBarCols[4][4] =		{
+										{ 0.0f,              192.0f / 255.0f, 0,    0.8f},
+										{95.0f / 255.0f,     192.0f / 255.0f,    0.0f, 0.8f},
+										{198.0f / 255.0f,    192.0f / 255.0f,    0.0f, 0.8f},
+										{ 192.0f / 255.0f,      195.0f / 255.0f, 0.0f, 0.8f }
+									};
+
+	bool Ext::bEnableCopeTimer = false;
+
 	static const float FADE_DURATION_JUMPSPEED = 0.7f;
 
 	static bool initialized = false;
 
 	static SCREENINFO si;
 	static int precision;
-	static float consoleColor[3];
-	static int hudColor[3];
+	
 	static bool receivedAccurateInfo = false;
 	static playerinfo player;
 	bool countingTime = false;
 	bool invalidRun = false;
+
+	struct hms_time {
+		int hours = 0, minutes = 0, seconds = 0;
+		double remainder = 0.0f;
+	};
+
 	int hours = 0, minutes = 0, seconds = 0;
 	double timeRemainder = 0.0;
+
+	hms_time copeHMS;
+
+	static std::map<std::string, hms_time>pushedCopeHMS;
+
 	int frames = 0;
 
 	static client_sprite_t *SpriteList;
@@ -91,6 +141,11 @@ namespace CustomHud
 	static FrameBulkStatus frame_bulk_status;
 	static bool frame_bulk_selected;
 
+	void test() {
+		IMGUI_CHECKVERSION();
+		ImGui::CreateContext();
+	}
+
 	template<typename T, size_t size = 3>
 	static inline void vecCopy(const T src[], T dest[])
 	{
@@ -117,17 +172,6 @@ namespace CustomHud
 	{
 		si.iSize = sizeof(si);
 		ClientDLL::GetInstance().pEngfuncs->pfnGetScreenInfo(&si);
-	}
-
-	static int DrawString(int x, int y, const char* s, float r, float g, float b)
-	{
-		ClientDLL::GetInstance().pEngfuncs->pfnDrawSetTextColor(r, g, b);
-		return ClientDLL::GetInstance().pEngfuncs->pfnDrawConsoleString(x, y, const_cast<char*>(s));
-	}
-
-	static inline int DrawString(int x, int y, const char* s)
-	{
-		return DrawString(x, y, s, consoleColor[0], consoleColor[1], consoleColor[2]);
 	}
 
 	static int DrawMultilineString(int x, int y, std::string s, float r, float g, float b)
@@ -757,6 +801,40 @@ namespace CustomHud
 		vecCopy(player.velocity, prevVel);
 	}
 
+	// nd: TODO: This is a duplicate
+	void _DrawCopeTimer(float flTime)
+	{
+		if (Ext::bEnableCopeTimer)
+		{
+			int x, y;
+			GetPosition(CVars::bxt_hud_timer_offset, CVars::bxt_hud_timer_anchor, &x, &y, 0, 0);
+
+			y += 32;
+
+			if (copeHMS.hours)
+			{
+				x = DrawNumberTimer(copeHMS.hours, x, y);
+				DrawColon(x, y);
+				x += NumberWidth;
+			}
+
+			if (copeHMS.hours || copeHMS.minutes)
+			{
+				int fieldMinWidth = (copeHMS.hours && copeHMS.minutes < 10) ? 2 : 1;
+				x = DrawNumberTimer(copeHMS.minutes, x, y, fieldMinWidth);
+				DrawColon(x, y);
+				x += NumberWidth;
+			}
+
+			int fieldMinWidth = ((copeHMS.hours || copeHMS.minutes) && copeHMS.seconds < 10) ? 2 : 1;
+			x = DrawNumberTimer(copeHMS.seconds, x, y, fieldMinWidth);
+
+			DrawDecimalSeparator(x, y);
+			x += NumberWidth;
+
+			DrawNumberTimer(static_cast<int>(copeHMS.remainder * 1000), x, y, 3);
+		}
+	}
 
 	void DrawTimer(float flTime)
 	{
@@ -791,6 +869,7 @@ namespace CustomHud
 
 			DrawNumberTimer(static_cast<int>(timeRemainder * 1000), x, y, 3);
 		}
+		_DrawCopeTimer(flTime);
 	}
 
 	void DrawDistance(float flTime)
@@ -1129,11 +1208,14 @@ namespace CustomHud
 		// because even on fps_max + 0.5 engines the FPS can oscillate down to 99.5.
 		static unsigned badFrames = 0;
 
-		if (CVars::bxt_hud_incorrect_fps_indicator.GetBool())
+		if (CVars::bxt_hud_incorrect_fps_indicator.GetBool() == true 
+			&& countingTime == true) // Don't annoy the user if they aren't running. The flickering still needs to be addressed
 		{
 			const auto timeDiff = flTime - lastTime;
 
 			if (timeDiff > 0) {
+
+
 				const auto fps = 1.0f / timeDiff;
 
 				if (fps > 100.1f && fps < 100.6f) {
@@ -1168,6 +1250,10 @@ namespace CustomHud
 
 				if (!(fps < 99.6f && fps > 99.0f))
 					badFrames = 0;
+
+
+
+
 			}
 		}
 
@@ -1614,73 +1700,303 @@ namespace CustomHud
 			 g = hudColor[1],
 			 b = hudColor[2];
 
-		if (fadeoutDuration > 0)
-		{
-			const auto factor = fadeoutDuration / CVars::bxt_hud_split_fadeout.GetFloat();
-			r = static_cast<int>(r * factor);
-			g = static_cast<int>(g * factor);
-			b = static_cast<int>(b * factor);
-		}
+if (fadeoutDuration > 0)
+{
+	const auto factor = fadeoutDuration / CVars::bxt_hud_split_fadeout.GetFloat();
+	r = static_cast<int>(r * factor);
+	g = static_cast<int>(g * factor);
+	b = static_cast<int>(b * factor);
+}
 
-		if (splitTime.hours)
-		{
-			x = DrawNumberTimer(splitTime.hours, x, y, r, g, b);
-			DrawColon(x, y);
-			x += NumberWidth;
-		}
+if (splitTime.hours)
+{
+	x = DrawNumberTimer(splitTime.hours, x, y, r, g, b);
+	DrawColon(x, y);
+	x += NumberWidth;
+}
 
-		if (splitTime.hours || splitTime.minutes)
-		{
-			int fieldMinWidth = (splitTime.hours && splitTime.minutes < 10) ? 2 : 1;
-			x = DrawNumberTimer(splitTime.minutes, x, y, r, g, b, fieldMinWidth);
-			DrawColon(x, y);
-			x += NumberWidth;
-		}
+if (splitTime.hours || splitTime.minutes)
+{
+	int fieldMinWidth = (splitTime.hours && splitTime.minutes < 10) ? 2 : 1;
+	x = DrawNumberTimer(splitTime.minutes, x, y, r, g, b, fieldMinWidth);
+	DrawColon(x, y);
+	x += NumberWidth;
+}
 
-		int fieldMinWidth = ((splitTime.hours || splitTime.minutes) && splitTime.seconds < 10) ? 2 : 1;
-		x = DrawNumberTimer(splitTime.seconds, x, y, r, g, b, fieldMinWidth);
+int fieldMinWidth = ((splitTime.hours || splitTime.minutes) && splitTime.seconds < 10) ? 2 : 1;
+x = DrawNumberTimer(splitTime.seconds, x, y, r, g, b, fieldMinWidth);
 
-		DrawDecimalSeparator(x, y, r, g, b);
-		x += NumberWidth;
+DrawDecimalSeparator(x, y, r, g, b);
+x += NumberWidth;
 
-		DrawNumberTimer(splitTime.milliseconds, x, y, r, g, b, 3);
-		
-		if (CVars::bxt_hud_split_speed.GetBool())
-		{
-			// TODO: create a "bxt_hud_split_speed_below_time" cvar and draw it by default next to the time instead of below?
-			// I'm not drawing it next to the time yet because I would like to put a separator like "|" between time and speed,
-			// and I have to figure out how to draw it nicely, similar to the dot or numbers and not like the text in bxt_hud_origin
-			const auto vecSpeed = split->speed;
-			double speed = 0.0;
-			if (split->track_horizontal_speed)
-			{
-				if (split->track_vertical_speed)
-					speed = vecSpeed.Length();
-				else
-					speed = vecSpeed.Length2D();
+DrawNumberTimer(splitTime.milliseconds, x, y, r, g, b, 3);
+
+if (CVars::bxt_hud_split_speed.GetBool())
+{
+	// TODO: create a "bxt_hud_split_speed_below_time" cvar and draw it by default next to the time instead of below?
+	// I'm not drawing it next to the time yet because I would like to put a separator like "|" between time and speed,
+	// and I have to figure out how to draw it nicely, similar to the dot or numbers and not like the text in bxt_hud_origin
+	const auto vecSpeed = split->speed;
+	double speed = 0.0;
+	if (split->track_horizontal_speed)
+	{
+		if (split->track_vertical_speed)
+			speed = vecSpeed.Length();
+		else
+			speed = vecSpeed.Length2D();
+	}
+	else if (split->track_vertical_speed)
+		speed = vecSpeed.z;
+	else
+		return; // I guess they don't want to print the speed for this specific split
+
+	// Draw it below the split time, which can be right below the timer or elsewhere with its own anchor
+	if (CVars::bxt_hud_split_anchor.GetString().empty())
+		GetPosition(CVars::bxt_hud_split_offset, CVars::bxt_hud_timer_anchor, &x, &y, 0, distToNormalTimer + NumberHeight + 4);
+	else
+		GetPosition(CVars::bxt_hud_split_offset, CVars::bxt_hud_split_anchor, &x, &y, 0, NumberHeight);
+
+	DrawNumberTimer(static_cast<int>(trunc(speed)), x, y, r, g, b);
+}
+
+// TODO: draw whatever origin components (x,y,z) this split is tracking? might be too much data on screen,
+// but we could make a cvar for it
+	}
+
+	static bool bSettingsOpen = false;
+	static bool bCopeExplanationDialogOpen = false;
+
+	void DrawSettingsDiag() {
+		if (!bSettingsOpen)
+			return;
+
+		const ImVec2 DEFAULT_SIZE(700, 256.0f);
+		const ImVec2 DEFAULT_POS(0, GetScreenInfo().iHeight - DEFAULT_SIZE.y);
+
+		ImGui::SetNextWindowSize(DEFAULT_SIZE, ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowPos(DEFAULT_POS, ImGuiCond_FirstUseEver);
+
+		if(ImGui::Begin("Settings", nullptr)) { 
+			if (ImGui::CollapsingHeader("Jump stats")) {
+
+				ImGui::SliderInt("FOG Bar length", &Ext::perfBarWidth, 25, 75);
+				ImGui::InputInt("FOG Bar count", &Ext::perfBarCount, 1, 1);
+				ImGui::InputInt("Don't count FOG after", &Ext::ignoreFogAfterCount, 10, 100);
+
+				ImGui::Checkbox("Display last FOG", &Ext::bDisplayLastFOG);		 ImGui::SameLine();
+				ImGui::Checkbox("Display percentage", &Ext::bDisplayPercentage); ImGui::SameLine();
+				ImGui::Checkbox("Display fraction", &Ext::bDisplayFraction);
+				
+				Ext::perfBarCount = std::clamp(Ext::perfBarCount, 2, 4);
+
+				for (int i = 0; i < Ext::perfBarCount; i++) {
+					char buffer[32];
+					sprintf(buffer, "FOG %d", i+1);
+					ImGui::ColorEdit3(buffer, Ext::perfBarCols[i]);
+				}
 			}
-			else if (split->track_vertical_speed)
-				speed = vecSpeed.z;
-			else
-				return; // I guess they don't want to print the speed for this specific split
 
-			// Draw it below the split time, which can be right below the timer or elsewhere with its own anchor
-			if (CVars::bxt_hud_split_anchor.GetString().empty())
-				GetPosition(CVars::bxt_hud_split_offset, CVars::bxt_hud_timer_anchor, &x, &y, 0, distToNormalTimer + NumberHeight + 4);
-			else
-				GetPosition(CVars::bxt_hud_split_offset, CVars::bxt_hud_split_anchor, &x, &y, 0, NumberHeight);
+			if (ImGui::CollapsingHeader("BXT Widgets")) {
 
-			DrawNumberTimer(static_cast<int>(trunc(speed)), x, y, r, g, b);
+				std::stringstream ss(CVars::bxt_hud_timer_anchor.GetString());
+				float anchor1 = 0, anchor2 = 0;
+				ss >> anchor1;
+				ss >> anchor2;
+
+				static bool bBxtTimerShow = CVars::bxt_hud_timer.GetBool();
+				if(ImGui::Checkbox("##hud_timer_show", &bBxtTimerShow)) {
+					HwDLL::GetInstance().SetCVarValue(CVars::bxt_hud_timer, std::to_string((int)bBxtTimerShow).c_str());
+				}
+				ImGui::SameLine();
+
+				// bxt_hud_timer_offset
+				static float f_timerofs[2] = { anchor1, anchor2 };
+				if(ImGui::SliderFloat2("bxt_hud_timer_offset", f_timerofs, 0.0f, 1.0f, "%.2f")) {
+					char buf[64];
+					sprintf(buf, "%f %f", f_timerofs[0], f_timerofs[1]);
+					HwDLL::GetInstance().SetCVarValue(CVars::bxt_hud_timer_anchor, buf);
+				}
+
+				// bxt_hud_speedometer
+				static bool bBxtSpeedometerShow = CVars::bxt_hud_speedometer.GetBool();
+				if(ImGui::Checkbox("##hud_speedometer_show", &bBxtSpeedometerShow)) {
+					HwDLL::GetInstance().SetCVarValue(CVars::bxt_hud_speedometer, std::to_string((int)bBxtSpeedometerShow).c_str());
+				}
+				ImGui::SameLine();
+
+				ss = std::stringstream(CVars::bxt_hud_speedometer_anchor.GetString());
+				anchor1 = 0, anchor2 = 0;
+				ss >> anchor1;
+				ss >> anchor2;
+
+				// bxt_hud_timer_offset
+				static float f_speedometer[2] = { anchor1, anchor2 };
+				if(ImGui::SliderFloat2("bxt_hud_speedometer_offset", f_speedometer, 0.0f, 1.0f, "%.2f")) {
+					char buf[64];
+					sprintf(buf, "%f %f", f_speedometer[0], f_speedometer[1]);
+					HwDLL::GetInstance().SetCVarValue(CVars::bxt_hud_speedometer_anchor, buf);
+				}
+				
+
+			}
+		}
+		ImGui::End();
+	}
+
+	void DrawMenuBar() {
+		//if(ImGui::Begin("EXT", nullptr, ImGuiWindowFlags_MenuBar)) {
+		if(ImGui::BeginMainMenuBar()) {
+			if (ImGui::BeginMenu("View")) {
+				ImGui::Checkbox("CVar editor", &_CVarDialog.bIsOpen);
+				ImGui::Checkbox("Jump stats", &Ext::bDisplayJumpStats);
+				ImGui::Checkbox("Cope timer", &Ext::bEnableCopeTimer);
+
+				ImGui::SameLine();
+				ImGui::TextDisabled("(?)");
+				if (ImGui::BeginItemTooltip()) {
+					ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35.0f); // nd: TODO: necessary?
+
+					ImGui::Text("To use the cope timer you must replace your save and load binds with bxt_ext_save [name] and bxt_ext_load [name]");
+					ImGui::NewLine();
+					ImGui::Text("Autosave creation is automatically handled but you still need to load them with bxt_ext_load");
+
+
+
+					ImGui::PopTextWrapPos();
+					ImGui::EndTooltip();
+				}
+
+				ImGui::Checkbox("Settings", &bSettingsOpen);
+
+				ImGui::EndMenu();
+			}
+			ImGui::EndMainMenuBar();
+		}
+	}
+
+	void DrawPerfCounter(float flTime) {
+		glDisable(GL_TEXTURE_2D);
+		glDisable(GL_BLEND);
+		glDisable(GL_DEPTH_TEST);
+
+		const float SCALE_W = ((float)GetScreenInfo().iHeight / 1024.0f);
+		const float SCALE_H = ((float)GetScreenInfo().iHeight / 768.0f);
+
+		const int jumpCount = ServerDLL::GetInstance().totalBunnyJumps;
+
+		float width = ((float)Ext::perfBarWidth / 100.0f) * (float)GetScreenInfo().iWidth;
+		float height = 24 * SCALE_H;
+
+
+		float BAR_COLOR[] = { 0.0f, 0.0f, 0.0f, 0.8f };
+		if (jumpCount > 1) {
+			BAR_COLOR[0] = 191 / 255.0f;
 		}
 
-		// TODO: draw whatever origin components (x,y,z) this split is tracking? might be too much data on screen,
-		// but we could make a cvar for it
+		glPushMatrix();
+
+		// total
+//		glColor4f(Ext::perfBarCols[1][0], Ext::perfBarCols[1][1], Ext::perfBarCols[1][2], 0.8f);
+		glColor4f(BAR_COLOR[0], BAR_COLOR[1], BAR_COLOR[2], BAR_COLOR[3]);
+		glTranslatef((GetScreenInfo().iWidth / 2.0f) - (width / 2.0f), 8.0f, 0.0f);
+
+		glBegin(GL_QUADS);
+		glVertex2f(0, 0);
+		glVertex2f(width, 0);
+		glVertex2f(width, height);
+		glVertex2f(0, height);
+		glEnd();
+
+		glPopMatrix();
+
+		glPushMatrix();
+
+		int *FOGs = ServerDLL::GetInstance().FOGs;
+		glTranslatef((GetScreenInfo().iWidth / 2.0f) - (width / 2.0f), 8.0f, 0.0f);
+		int lastWidth = 0;
+		for (int i = 0; i < Ext::perfBarCount; i++) {
+			const float perfWidth = ((float)FOGs[i] / (float)jumpCount) * width;
+
+			glColor4f(Ext::perfBarCols[i][0], Ext::perfBarCols[i][1], Ext::perfBarCols[i][2], 0.8f);
+
+			glBegin(GL_QUADS);
+			glVertex2f(lastWidth, 0);
+			glVertex2f(lastWidth + perfWidth, 0);
+			glVertex2f(lastWidth + perfWidth, height);
+			glVertex2f(lastWidth, height);
+			glEnd();
+
+			lastWidth += perfWidth;
+		}
+
+		glPopMatrix();
+
+
+		int perfCount = FOGs[0];
+		float ratio = 100.0f;
+		if (jumpCount != 0) {
+			ratio = ((float)perfCount / (float)jumpCount) * 100.0f;
+		}
+
+		// TODO: Sprintf these?
+		std::string str;
+		str += std::to_string((int)ratio) + "%\n";
+
+		if (Ext::bDisplayPercentage) {
+			DrawString((GetScreenInfo().iWidth / 2.0f) - (8 * str.length()), (height / 2.0f)-1, str.c_str(), 1.0f, 1.0f, 1.0f);
+		}
+
+		if (Ext::bDisplayLastFOG) {
+			int posX = (GetScreenInfo().iWidth / 2.0f) - (width / 2.0f);
+			str = "FOG " + std::to_string(ServerDLL::GetInstance().lastGroundFrames);
+			DrawString(4 + posX, (height / 2.0f)-1, str.c_str(), 1.0f, 1.0f, 1.0f);
+		}
+
+		if (Ext::bDisplayFraction) {
+			int posX = (GetScreenInfo().iWidth / 2.0f) + (width / 2.0f);
+			str = "(" + std::to_string(perfCount) + " / " + std::to_string(jumpCount) + ")";
+			DrawString((posX - (4*SCALE_W)) - (12 * SCALE_W * str.length()), (height / 2.0f)-1, str.c_str(), 1.0f, 1.0f, 1.0f);
+		}
+	}
+
+	void DrawCustUI(float flTime) {
+
+		static bool wasEnabled = false;
+
+		if (!CVars::bxt_imgui_enable.GetBool()) {
+			if (wasEnabled) {
+				ClientDLL::GetInstance().SetMouseState(true); // Return the mouse
+			}
+			wasEnabled = false;
+			return;
+		}
+		wasEnabled = true;
+		ClientDLL::GetInstance().SetMouseState(false);
+
+		ImGui_ImplBXT_NewFrame(flTime);
+		ImGui::NewFrame();
+
+		DrawMenuBar();
+		DrawSettingsDiag();
+
+		std::vector<std::pair<std::string, std::string>>CVarList;
+
+		// CUSTUI: Build CVAR List
+
+		_CVarDialog.Draw();
+		_PerfDialog.Draw();
+
+		ImGui::Render();
+		ImGui_ImplBXT_RenderDrawData();
 	}
 
 	void Init()
 	{
 		SpriteList = nullptr;
 		initialized = true;
+
+		ImGui::CreateContext();
+		ImGui_ImplBXT_Init();
 	}
 
 	void InitIfNecessary()
@@ -1781,6 +2097,9 @@ namespace CustomHud
 		DrawStamina(flTime);
 		DrawSplit(flTime);
 
+		DrawCustUI(flTime);
+		DrawPerfCounter(flTime);
+
 		receivedAccurateInfo = false;
 		frame_bulk_selected = false;
 	}
@@ -1813,6 +2132,8 @@ namespace CustomHud
 		if (!countingTime)
 			return;
 
+		_CopeTimePassed(time);
+
 		const auto previous_seconds = seconds;
 
 		frames++;
@@ -1835,6 +2156,40 @@ namespace CustomHud
 			SaveTimeToDemo();
 	}
 
+	void _CopeTimePush(std::string name) {
+		pushedCopeHMS[name] = copeHMS;
+	}
+
+	void _CopeTimePop(std::string name) {
+
+		if(pushedCopeHMS.count(name) == 0) {
+			ClientDLL::GetInstance().pEngfuncs->Con_Printf("WARNING: _CopeTimePop: %s not found\n", name.c_str());
+			return;
+		}
+
+		copeHMS = pushedCopeHMS.at(name);
+	}
+
+	void _CopeTimePassed(double time)
+	{
+		if (!countingTime)
+			return;
+
+		const auto previous_seconds = copeHMS.seconds;;
+
+		copeHMS.remainder += time;
+		copeHMS.seconds += static_cast<int>(copeHMS.remainder);
+		copeHMS.remainder -= static_cast<int>(copeHMS.remainder);
+		if (copeHMS.seconds >= 60) {
+			copeHMS.minutes += (copeHMS.seconds / 60);
+			copeHMS.seconds %= 60;
+		}
+		if (copeHMS.minutes >= 60) {
+			copeHMS.hours += (copeHMS.minutes / 60);
+			copeHMS.minutes %= 60;
+		}
+	}
+
 	void ResetTime()
 	{
 		Interprocess::WriteTimerReset(GetTime());
@@ -1843,6 +2198,9 @@ namespace CustomHud
 		hours = minutes = seconds = 0;
 		timeRemainder = 0.0;
 		frames = 0;
+		
+		copeHMS.seconds = copeHMS.minutes = copeHMS.remainder = 0;
+
 		SendTimeUpdate();
 	}
 

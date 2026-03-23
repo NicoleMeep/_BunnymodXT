@@ -529,6 +529,11 @@ protected:
 	struct Cmd_BXT_CH_CheckPoint_Prev;
 	struct Cmd_BXT_CH_CheckPoint_Current;
 
+	struct Cmd_BXT_EXT_Save;
+	struct Cmd_BXT_EXT_Load;
+
+	struct Cmd_BXT_EXT_FOG_Reset;
+
 	void RegisterCVarsAndCommandsIfNeeded();
 	void InsertCommands();
 	bool GetNextMovementFrame(HLTAS::Frame& f);

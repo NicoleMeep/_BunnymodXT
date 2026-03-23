@@ -69,6 +69,12 @@ class ServerDLL : public IHookableDirFilter
 	HOOK_DECL(void, __cdecl, DispatchKeyValue, edict_t* pentKeyvalue, KeyValueData* pkvd)
 
 public:
+	int groundFrames = 0;
+	int groundVal = 0;
+	int lastGroundFrames = 0;
+	int FOGs[4] = { 0, 0, 0, 0 };
+	int totalBunnyJumps = 0;
+
 	static ServerDLL& GetInstance()
 	{
 		static ServerDLL instance;
